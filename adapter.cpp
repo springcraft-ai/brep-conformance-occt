@@ -396,7 +396,9 @@ bool has_solid(const Shape& s) {
     return TopExp_Explorer(s, TopAbs_SOLID).More();
 }
 
-// The edge or face of `s` each point lies on: the nearest, which must pass within 1e-6 mm.
+// The edge or face of `s` each point lies on: the nearest, which must pass within 1e-6 mm. A
+// point that several faces pass within 1e-6 mm of, on an edge or a vertex, is one the adapter does
+// not choose for. Edges that pass through it are one edge of the solid, and the nearest is taken.
 template <class Entity>
 std::vector<Entity>
 entities_at(const Shape& s, const std::vector<Vec3>& points, TopAbs_ShapeEnum kind) {
@@ -406,9 +408,15 @@ entities_at(const Shape& s, const std::vector<Vec3>& points, TopAbs_ShapeEnum ki
         Entity best;
         bool any = false;
         double best_d = std::numeric_limits<double>::infinity();
+        std::vector<TopoDS_Shape> on;
         for (TopExp_Explorer explorer(s, kind); explorer.More(); explorer.Next()) {
             const TopoDS_Shape& entity = explorer.Current();
             const double d = BRepExtrema_DistShapeShape(entity, vertex).Value();
+            if (d <= 1e-6 && std::none_of(on.begin(), on.end(), [&](const TopoDS_Shape& o) {
+                    return o.IsSame(entity);
+                })) {
+                on.push_back(entity);
+            }
             if (d < best_d) {
                 if constexpr (std::is_same_v<Entity, TopoDS_Edge>) {
                     best = TopoDS::Edge(entity);
@@ -425,6 +433,9 @@ entities_at(const Shape& s, const std::vector<Vec3>& points, TopAbs_ShapeEnum ki
                << ")";
             const char* name = kind == TopAbs_EDGE ? "edge" : "face";
             throw Refusal::invalid(std::string("no ") + name + " passes through " + at.str());
+        }
+        if (kind == TopAbs_FACE && on.size() > 1) {
+            throw Refusal::unsupported("a point on an edge or a vertex, where several faces meet");
         }
         found.push_back(best);
     }
